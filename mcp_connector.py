@@ -185,6 +185,49 @@ def query_csv(file_path, query_column=None, query_value=None, row_limit=100):
     return json.dumps(rows, indent=2)
 
 def main():
+    # If arguments are passed, run in CLI mode
+    if len(sys.argv) > 1:
+        tool_name = sys.argv[1]
+        
+        if tool_name == "query_calendar":
+            if len(sys.argv) < 3:
+                print("Error: Missing file_path argument")
+                sys.exit(1)
+            file_path = sys.argv[2]
+            query = sys.argv[3] if len(sys.argv) > 3 else ""
+            print(parse_ics_calendar(file_path, query))
+            
+        elif tool_name == "query_email":
+            if len(sys.argv) < 3:
+                print("Error: Missing file_path argument")
+                sys.exit(1)
+            file_path = sys.argv[2]
+            query = sys.argv[3] if len(sys.argv) > 3 else ""
+            print(parse_eml_email(file_path, query))
+            
+        elif tool_name == "query_mbox_archive":
+            if len(sys.argv) < 3:
+                print("Error: Missing file_path argument")
+                sys.exit(1)
+            file_path = sys.argv[2]
+            query = sys.argv[3] if len(sys.argv) > 3 else ""
+            print(parse_mbox_archive(file_path, query))
+            
+        elif tool_name == "query_csv_log":
+            if len(sys.argv) < 3:
+                print("Error: Missing file_path argument")
+                sys.exit(1)
+            file_path = sys.argv[2]
+            query_col = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] != "None" else None
+            query_val = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] != "None" else None
+            row_limit = int(sys.argv[5]) if len(sys.argv) > 5 else 100
+            print(query_csv(file_path, query_col, query_val, row_limit))
+            
+        else:
+            print(f"Error: Unknown CLI tool method: {tool_name}")
+            sys.exit(1)
+        sys.exit(0)
+
     while True:
         try:
             line = sys.stdin.readline()
