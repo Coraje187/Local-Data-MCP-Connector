@@ -30,30 +30,65 @@ def parse_ics_datetime(dt_str):
     except Exception:
         return clean_dt
 
+MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 MB safety cap
+MAX_CSV_ROWS = 1000
+
+
+def get_allowed_root():
+    root = os.environ.get("LOCAL_DATA_ROOT", "").strip()
+    return os.path.realpath(root if root else os.getcwd())
+
+
+def resolve_allowed_file(file_path, allowed_exts):
+    if not file_path or not isinstance(file_path, str) or "\x00" in file_path:
+        return None, "Error: Invalid file path."
+    allowed_root = get_allowed_root()
+    candidate = file_path if os.path.isabs(file_path) else os.path.join(allowed_root, file_path)
+    if os.path.islink(candidate):
+        return None, f"Error: Refusing to follow symbolic link: {file_path}"
+    resolved = os.path.realpath(candidate)
+    try:
+        if os.path.commonpath([allowed_root, resolved]) != allowed_root:
+            return None, f"Error: Access denied — path is outside allowed root ({allowed_root})."
+    except ValueError:
+        return None, "Error: Access denied — path is outside allowed root."
+    if not os.path.exists(resolved):
+        return None, f"Error: File not found at: {file_path}"
+    if not os.path.isfile(resolved):
+        return None, f"Error: Path is not a regular file: {file_path}"
+    ext = os.path.splitext(resolved)[1].lower()
+    if allowed_exts and ext not in allowed_exts:
+        return None, f"Error: Disallowed file extension '{ext}' (expected {', '.join(sorted(allowed_exts))})."
+    if os.path.getsize(resolved) > MAX_FILE_BYTES:
+        return None, f"Error: File exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB safety cap."
+    return resolved, None
+
+
 def parse_ics_calendar(file_path, query=""):
-    if not os.path.exists(file_path):
-        return f"Calendar file not found at: {file_path}"
-        
+    resolved, err = resolve_allowed_file(file_path, {".ics"})
+    if err:
+        return err
+
     events = []
     current_event = None
-    
+
     try:
-        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with open(resolved, 'r', encoding='utf-8', errors='ignore') as f:
             for line in f:
                 line = line.strip()
                 if line.startswith("BEGIN:VEVENT"):
                     current_event = {}
                 elif line.startswith("END:VEVENT") and current_event is not None:
-                    # Filter by query if query is provided
                     summary = current_event.get("summary", "")
                     desc = current_event.get("description", "")
                     if not query or query.lower() in summary.lower() or query.lower() in desc.lower():
                         events.append(current_event)
+                        if len(events) >= 500:
+                            break
                     current_event = None
                 elif current_event is not None:
                     if ":" in line:
                         key, val = line.split(":", 1)
-                        # Handle folded lines (RFC 5545 folding has folded line start with whitespace)
                         if key.startswith("SUMMARY"):
                             current_event["summary"] = val
                         elif key.startswith("DTSTART"):
@@ -69,10 +104,10 @@ def parse_ics_calendar(file_path, query=""):
 
     if not events:
         return "No matching calendar events found."
-        
-    # Sort events by start date (best effort)
+
     events.sort(key=lambda x: x.get("start", ""))
     return json.dumps(events, indent=2)
+
 
 def extract_email_body(msg):
     body = ""
@@ -90,25 +125,26 @@ def extract_email_body(msg):
             body = payload.decode('utf-8', errors='ignore')
     return body.strip()
 
+
 def parse_eml_email(file_path, query=""):
-    if not os.path.exists(file_path):
-        return f"Email file not found at: {file_path}"
-        
+    resolved, err = resolve_allowed_file(file_path, {".eml"})
+    if err:
+        return err
+
     try:
-        with open(file_path, 'rb') as f:
-            msg = message_from_bytes(f.read(), policy=default)
-            
-        subject = msg.get('subject', '(No Subject)')
-        sender = msg.get('from', '(Unknown Sender)')
-        to = msg.get('to', '(Unknown Recipient)')
-        date = msg.get('date', '(Unknown Date)')
+        with open(resolved, 'rb') as f:
+            msg = message_from_bytes(f.read(MAX_FILE_BYTES), policy=default)
+
+        subject = str(msg.get('subject', '(No Subject)'))
+        sender = str(msg.get('from', '(Unknown Sender)'))
+        to = str(msg.get('to', '(Unknown Recipient)'))
+        date = str(msg.get('date', '(Unknown Date)'))
         body = extract_email_body(msg)
-        
-        # Verify matching query
+
         if query:
             q = query.lower()
-            match = (q in subject.lower() or 
-                     q in sender.lower() or 
+            match = (q in subject.lower() or
+                     q in sender.lower() or
                      q in body.lower())
             if not match:
                 return "Email loaded, but does not match search query."
@@ -124,22 +160,24 @@ def parse_eml_email(file_path, query=""):
     except Exception as e:
         return f"Error reading EML file: {e}"
 
+
 def parse_mbox_archive(file_path, query=""):
-    if not os.path.exists(file_path):
-        return f"MBOX archive file not found at: {file_path}"
-        
+    resolved, err = resolve_allowed_file(file_path, {".mbox", ".mbx"})
+    if err:
+        return err
+
     matches = []
+    mbox = None
     try:
-        mbox = mailbox.mbox(file_path)
+        mbox = mailbox.mbox(resolved, create=False)
         for idx, msg in enumerate(mbox):
-            subject = msg.get('subject', '(No Subject)')
-            sender = msg.get('from', '(Unknown Sender)')
-            date = msg.get('date', '(Unknown Date)')
+            subject = str(msg.get('subject', '(No Subject)'))
+            sender = str(msg.get('from', '(Unknown Sender)'))
+            date = str(msg.get('date', '(Unknown Date)'))
             body = extract_email_body(msg)
-            
-            # Limit search
-            if not query or (query.lower() in subject.lower() or 
-                             query.lower() in sender.lower() or 
+
+            if not query or (query.lower() in subject.lower() or
+                             query.lower() in sender.lower() or
                              query.lower() in body.lower()):
                 matches.append({
                     "id": idx,
@@ -148,31 +186,43 @@ def parse_mbox_archive(file_path, query=""):
                     "date": date,
                     "body_summary": body[:400] + ("..." if len(body) > 400 else "")
                 })
-                # Cap matches to prevent huge token outputs
                 if len(matches) >= 50:
                     break
     except Exception as e:
         return f"Error reading MBOX archive: {e}"
+    finally:
+        if mbox is not None:
+            try:
+                mbox.close()
+            except Exception:
+                pass
 
     if not matches:
         return "No matching emails found in archive."
     return json.dumps(matches, indent=2)
 
+
 def query_csv(file_path, query_column=None, query_value=None, row_limit=100):
-    if not os.path.exists(file_path):
-        return f"CSV file not found at: {file_path}"
-        
+    resolved, err = resolve_allowed_file(file_path, {".csv"})
+    if err:
+        return err
+
+    try:
+        limit = max(1, min(int(row_limit if row_limit is not None else 100), MAX_CSV_ROWS))
+    except (TypeError, ValueError):
+        limit = 100
+
     rows = []
     try:
-        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with open(resolved, 'r', encoding='utf-8', errors='ignore') as f:
             reader = csv.DictReader(f)
-            
-            for idx, row in enumerate(reader):
-                if idx >= row_limit:
+
+            for row in reader:
+                if len(rows) >= limit:
                     break
-                    
+
                 if query_column and query_value:
-                    val = row.get(query_column, "")
+                    val = str(row.get(query_column) or "")
                     if query_value.lower() in val.lower():
                         rows.append(row)
                 else:
