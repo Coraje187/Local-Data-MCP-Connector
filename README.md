@@ -78,3 +78,11 @@ The server exposes the following tools:
 2.  `query_email(file_path, query)`: Loads `.eml` emails, returning subjects, senders, dates, and plain-text summaries.
 3.  `query_mbox_archive(file_path, query)`: Scans `.mbox` local folders (used by Thunderbird, Google Takeout, etc.) to list matching emails.
 4.  `query_csv_log(file_path, query_column, query_value, row_limit)`: Queries rows inside local `.csv` spreadsheets (e.g. fitness data, bank exports).
+
+## License & Trademarks
+
+Copyright © 2026 **Coraje187** / **Genesis Grid Labs** ([genesisgridlabs.xyz](https://genesisgridlabs.xyz))
+
+This project is open-source software licensed under the [Apache License 2.0](LICENSE).
+
+**"Local Data MCP Connector"** and **"Genesis Grid Labs"** are project names and marks owned by Coraje187 / Genesis Grid Labs. You are free to fork, modify, and redistribute the source code under the terms of the Apache-2.0 license, provided you retain the NOTICE file and do not use the Genesis Grid names, logos, or branding to endorse or represent derivative forks without prior written permission.
